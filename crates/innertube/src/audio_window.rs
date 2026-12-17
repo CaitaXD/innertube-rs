@@ -63,6 +63,8 @@ pub struct AudioSource {
     po_token: Vec<u8>,
     audio: SelectedFormat,
     all_formats: Vec<SelectedFormat>,
+    duration_ms: i64,
+    live: bool,
 }
 
 impl AudioSource {
@@ -70,6 +72,16 @@ impl AudioSource {
     pub fn describe(&self) -> String {
         let host = self.url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("?");
         format!("itag {} on {host}", self.audio.itag)
+    }
+
+    /// Total duration in ms from the player response (0 when undeclared).
+    pub fn duration_ms(&self) -> i64 {
+        self.duration_ms
+    }
+
+    /// Whether the bootstrapped player response was a live stream.
+    pub fn is_live(&self) -> bool {
+        self.live
     }
 }
 
@@ -86,13 +98,11 @@ pub async fn open_audio_source(
             .await?;
     let player = boot.player;
 
-    // Smallest usable audio rung: transcription needs speech, not fidelity.
-    let audio = player
-        .formats
-        .iter()
-        .filter(|f| f.is_audio())
-        .min_by_key(|f| f.bitrate.unwrap_or(i64::MAX))
-        .ok_or(StreamError::NoAudioFormats)?;
+    // Best audio rung (fork change: was smallest for transcription; music
+    // playback wants fidelity). Same selection SegmentVod uses.
+    let audio = crate::select::select_audio_track(&player.formats, false, None)?;
+    let duration_ms = player.duration_ms.unwrap_or(0);
+    let live = player.is_live;
 
     let po_token = decode_base64_lenient(&pot.get_po_token(video_id, boot.bg_challenge.as_ref()).await?)
         .ok_or(StreamError::BadPoToken)?;
@@ -118,6 +128,8 @@ pub async fn open_audio_source(
             xtags: audio.xtags.clone(),
         },
         all_formats,
+        duration_ms,
+        live,
     })
 }
 
@@ -139,7 +151,34 @@ pub async fn fetch_audio_range(
     source: &AudioSource,
     from_ms: i64,
     to_ms: Option<i64>,
+    progress: Option<&mut AudioWindowProgress<'_>>,
+) -> Result<AudioWindow, StreamError> {
+    fetch_audio_range_inner(source, from_ms, to_ms, progress, None).await
+}
+
+/// Streaming variant (fork addition): invoke `on_chunk` with each round's
+/// audio bytes as they arrive instead of accumulating them. Returning
+/// `false` from the callback aborts with the partial window. The returned
+/// [`AudioWindow`] carries no bytes in streaming mode.
+pub async fn stream_audio_range<F>(
+    source: &AudioSource,
+    from_ms: i64,
+    to_ms: Option<i64>,
+    on_chunk: F,
+) -> Result<AudioWindow, StreamError>
+where
+    F: FnMut(&[u8]) -> bool + Send,
+{
+    let mut cb = on_chunk;
+    fetch_audio_range_inner(source, from_ms, to_ms, None, Some(&mut cb)).await
+}
+
+async fn fetch_audio_range_inner(
+    source: &AudioSource,
+    from_ms: i64,
+    to_ms: Option<i64>,
     mut progress: Option<&mut AudioWindowProgress<'_>>,
+    mut on_chunk: Option<&mut (dyn FnMut(&[u8]) -> bool + Send)>,
 ) -> Result<AudioWindow, StreamError> {
     let session = &source.session;
     let audio = &source.audio;
@@ -167,6 +206,7 @@ pub async fn fetch_audio_range(
     const GAP_PROBE_MAX_MS: i64 = 10 * 60 * 1000; // give up past a 10-min hole
     let mut probe_skip_ms: i64 = 0;
     let mut stall_rounds = 0u32;
+    let mut aborted = false;
 
     loop {
         // Request at the buffered frontier, or `from_ms` before any media. Not clamped up to
@@ -207,12 +247,22 @@ pub async fn fetch_audio_range(
             url = r; // SABR_REDIRECT urls arrive with `n` already transformed (SABR-036).
         }
         let mut got = 0usize;
+        let mut round_bytes: Vec<u8> = Vec::new();
         for (itag, b) in &ingest.media {
             // Server-driven: drop any non-selected track that arrives anyway
             // (progress/acks still advance via the engine's ingest).
             if *itag == audio.itag {
-                bytes.extend_from_slice(b);
+                round_bytes.extend_from_slice(b);
                 got += b.len();
+            }
+        }
+        if got > 0 {
+            if let Some(cb) = on_chunk.as_deref_mut() {
+                if !cb(&round_bytes) {
+                    aborted = true;
+                }
+            } else {
+                bytes.extend_from_slice(&round_bytes);
             }
         }
         if tracing::enabled!(tracing::Level::DEBUG) {
@@ -291,6 +341,9 @@ pub async fn fetch_audio_range(
             last_media = std::time::Instant::now();
             stall_rounds = 0;
             probe_skip_ms = 0; // media resumed: request at the frontier again
+        }
+        if aborted {
+            break;
         }
     }
 
