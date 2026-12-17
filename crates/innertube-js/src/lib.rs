@@ -236,8 +236,12 @@ fn default_nsig_cache_dir() -> Option<std::path::PathBuf> {
 }
 
 /// Eval the bundled lib (meriyah + astring) onto `globalThis`, then the solver core.
+/// ejs v0.9 core loads its deps via dynamic `require(...)`; bare QuickJS has no
+/// require, so shim it from the globals the lib bundle assigned.
 fn solver_setup() -> String {
-    format!("{SOLVER_LIB}\nObject.assign(globalThis, lib);\n{SOLVER_CORE}\n")
+    format!(
+        "{SOLVER_LIB}\nObject.assign(globalThis, lib);\nglobalThis.require = (id) => globalThis[id];\n{SOLVER_CORE}\n"
+    )
 }
 
 /// Full solve: parse `base.js` and emit `preprocessed_player` for caching.
@@ -248,7 +252,7 @@ fn run_full(player_js: &str, challenges: &[String]) -> Result<String, JsError> {
         "requests": [{ "type": "n", "challenges": challenges }],
         "output_preprocessed": true,
     });
-    run_quickjs(&solver_setup(), &format!("JSON.stringify(jsc({data}));"), None)
+    run_quickjs(&solver_setup(), &format!("JSON.stringify(jsc.default({data}));"), None)
 }
 
 /// Cached solve: replay a preprocessed player (passed as the `__pp` global to avoid
@@ -259,7 +263,7 @@ fn run_preprocessed(pp_json: &str, challenges: &[String]) -> Result<String, JsEr
         "requests": [{ "type": "n", "challenges": challenges }],
     });
     let expr = format!(
-        "JSON.stringify((function(){{var i={data};i.preprocessed_player=JSON.parse(globalThis.__pp);return jsc(i);}})());"
+        "JSON.stringify((function(){{var i={data};i.preprocessed_player=JSON.parse(globalThis.__pp);return jsc.default(i);}})());"
     );
     run_quickjs(&solver_setup(), &expr, Some(pp_json))
 }

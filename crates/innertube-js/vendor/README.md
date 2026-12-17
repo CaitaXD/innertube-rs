@@ -1,8 +1,12 @@
 # Vendored n-sig solver
 
-`yt.solver.core.js` + `yt.solver.lib.js` are vendored from
-**[yt-dlp/ejs](https://github.com/yt-dlp/ejs)** v0.8.0 (release assets),
-**SPDX-License-Identifier: Unlicense** (public domain).
+`yt.solver.core.js` (v0.9.0) + `yt.solver.lib.js` (v0.8.0, fully bundled) are
+vendored from **[yt-dlp/ejs](https://github.com/yt-dlp/ejs)** (release assets),
+**SPDX-License-Identifier: Unlicense** (public domain). Mixed pairing: v0.9.0's
+lib loads meriyah/astring via dynamic `require()` (unavailable in bare
+QuickJS), so the v0.8.0 self-bundled lib is kept and `solver_setup` shims
+`require` from its globals. The v0.9.0 core is the part that tracks new player
+shapes (v0.8.0 core found no n candidates in Dec 2026 players).
 
 `core` is an AST-based (meriyah + astring) solver that extracts and evaluates the
 player's n-sig / signature transforms — player-agnostic, so it survives player

@@ -39,7 +39,7 @@ async fn solve_url_n(url: &str, base_js: &str, solver: &NSigSolver) -> Result<St
 pub async fn smoke(video_id: &str) -> Result<(), BoxErr> {
     let session = Session::new(ClientConfig::web())?;
     let client = session.client().clone();
-    let pot = BgUtilProvider::local();
+    let pot = crate::pot_from_env();
 
     let watch = session.get_text(&format!("https://www.youtube.com/watch?v={video_id}")).await?;
     let js_url = extract_player_js_url(&watch).ok_or("no player js url")?;
@@ -146,7 +146,7 @@ pub async fn smoke(video_id: &str) -> Result<(), BoxErr> {
 /// tracks to `/tmp/sabr_out.<itag>.mp4`.
 pub async fn play(video_id: &str, run_secs: u64) -> Result<(), BoxErr> {
     let session = Session::new(ClientConfig::web())?;
-    let pot = BgUtilProvider::local();
+    let pot = crate::pot_from_env();
     let solver = NSigSolver::new();
 
     let visitor_data = session.bootstrap_visitor_data().await?.ok_or("no visitorData")?;
@@ -302,7 +302,7 @@ pub struct StreamArgs {
 pub async fn stream(a: StreamArgs) -> Result<(), BoxErr> {
     let run_secs = a.run_secs.unwrap_or(if a.play { u64::MAX } else { 30 });
     let session = Session::new(ClientConfig::web())?;
-    let pot = BgUtilProvider::local();
+    let pot = crate::pot_from_env();
     let solver = NSigSolver::new();
 
     let opts = SabrStreamOptions {
@@ -311,7 +311,7 @@ pub async fn stream(a: StreamArgs) -> Result<(), BoxErr> {
         ..Default::default()
     };
     let t0 = Instant::now();
-    let stream = SabrStream::open(&session, &solver, std::sync::Arc::new(pot), &a.video_id, &opts).await?;
+    let stream = SabrStream::open(&session, &solver, pot, &a.video_id, &opts).await?;
     let info = stream.info();
     eprintln!(
         "── opened in {:.2}s — video itag {} ({}p, {}), audio itag {} ──",

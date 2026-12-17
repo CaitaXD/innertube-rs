@@ -5,7 +5,7 @@ use std::error::Error;
 use std::io::Write;
 use std::time::Instant;
 
-use innertube::{ClientConfig, NSigSolver, SegmentTrack, SegmentVod, SegmentVodOptions, Session};
+use innertube::{ClientConfig, Credentials, NSigSolver, SegmentTrack, SegmentVod, SegmentVodOptions, Session};
 
 fn read_span(label: &str, vod: &SegmentVod, t: &mut SegmentTrack, until_ms: i64, out: &mut std::fs::File) -> usize {
     let t0 = Instant::now();
@@ -32,7 +32,13 @@ pub fn run(
     back_ms: i64,
 ) -> Result<(), Box<dyn Error>> {
     std::fs::create_dir_all(dir)?;
-    let session = Session::new(ClientConfig::web())?;
+    let session = match std::env::var("INNERTUBE_COOKIE_FILE") {
+        Ok(path) => {
+            let creds = Credentials::from_cookie_header(std::fs::read_to_string(&path)?.trim())?;
+            Session::authenticated(ClientConfig::web(), creds)?
+        }
+        Err(_) => Session::new(ClientConfig::web())?,
+    };
     let t0 = Instant::now();
     let pot = crate::pot_from_env();
     let vod = rt.block_on(SegmentVod::open(&session, &NSigSolver::new(), pot, video_id, &SegmentVodOptions::default()))?;
