@@ -197,6 +197,15 @@ async fn fetch_audio_range_inner(
     if let Some(c) = cookie.lock().unwrap().clone() {
         engine.set_playback_cookie(c);
     }
+    {
+        let client = source.session.client().clone();
+        engine.set_client_info(innertube_sabr::SabrClientInfo {
+            client_name: client.client_name_id,
+            client_version: client.client_version.clone(),
+            os_name: client.os_name.clone(),
+            os_version: client.os_version.clone(),
+        });
+    }
 
     let mut url = source.url.clone();
     let mut bytes: Vec<u8> = Vec::new();
