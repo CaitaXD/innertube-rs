@@ -42,6 +42,10 @@ pub struct SegmentVodOptions {
     pub preload: bool,
     /// The player's size as sent to the server; the top rung's size when `None`.
     pub viewport: Option<(i32, i32)>,
+    /// Audio-only session (fork addition): select no video formats, so engine
+    /// rounds carry audio segments only. The video track then yields nothing;
+    /// `quality` is ignored and a missing video ladder is not an error.
+    pub audio_only: bool,
 }
 
 impl Default for SegmentVodOptions {
@@ -55,6 +59,7 @@ impl Default for SegmentVodOptions {
             av1: false,
             preload: false,
             viewport: None,
+            audio_only: false,
         }
     }
 }
@@ -292,11 +297,19 @@ impl SegmentVod {
         let VodBootstrap { player, url, po_token, reattest, reload, watch_details } =
             bootstrap_vod(session, pot, video_id, bootstrap, &mut timer).await?;
         let storyboard = player.storyboard.clone();
-        let (codec, ladder) = crate::select::select_video_ladder(&player.formats, crate::Quality::Best, opts.av1)?;
+        let (codec, ladder): (&str, Vec<&crate::client::Format>) = if opts.audio_only {
+            ("", Vec::new())
+        } else {
+            crate::select::select_video_ladder(&player.formats, crate::Quality::Best, opts.av1)?
+        };
         tracing::debug!("[segvod] video ladder: {codec}, {} rungs", ladder.len());
         let audio =
             crate::select::select_audio_track(&player.formats, false, opts.audio_track.as_deref())?;
-        let top = ladder.first().copied().ok_or(StreamError::NoVideoFormats)?;
+        let top = if opts.audio_only {
+            ladder.first().copied()
+        } else {
+            Some(ladder.first().copied().ok_or(StreamError::NoVideoFormats)?)
+        };
         let sel = |f: &crate::client::Format, is_video: bool| SelectedFormat {
             itag: f.itag,
             last_modified: f.last_modified,
@@ -311,7 +324,9 @@ impl SegmentVod {
         let mut engine =
             SabrEngine::new(player.ustreamer_config.clone(), po_token, selected, &all_formats);
         engine.set_live(false);
-        let (vw, vh) = opts.viewport.unwrap_or((top.width.unwrap_or(1280), top.height.unwrap_or(720)));
+        let (vw, vh) = opts
+            .viewport
+            .unwrap_or_else(|| top.map(|f| (f.width.unwrap_or(1280), f.height.unwrap_or(720))).unwrap_or((1280, 720)));
         engine.set_viewport(vw, vh);
         engine.set_client_info(SabrClientInfo {
             client_name: client.client_name_id,

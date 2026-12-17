@@ -253,7 +253,9 @@ pub async fn prewarm_session(session: &Session, solver: &NSigSolver) -> Option<S
 
 /// How long a fetched watch page funds later opens (ms). Its challenge stays mintable for
 /// at least 15 minutes (POT-005); the live loop clears the pages on `prot != 1`.
-const WATCH_PAGE_CACHE_MS: u64 = 60_000;
+/// Fork note: was 60s, which forced a watch-page refetch for nearly every track
+/// in a listening session; 15 min matches the protocol fact above (SPA reuse).
+const WATCH_PAGE_CACHE_MS: u64 = 900_000;
 
 /// A cached page for `video_id` (flag `true`), or else this session's newest page (`false`):
 /// the web client funds every later video from the page it loaded, minus its SSR response.
