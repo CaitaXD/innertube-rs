@@ -39,8 +39,8 @@ pub use captions::Captions;
 mod audio_window;
 #[cfg(feature = "streaming")]
 pub use audio_window::{
-    fetch_audio_range, fetch_audio_window, live_head_ms, open_audio_source, AudioSource, AudioWindow,
-    AudioWindowProgress,
+    fetch_audio_range, fetch_audio_window, live_head_ms, open_audio_source, stream_audio_range,
+    AudioSource, AudioWindow, AudioWindowProgress,
 };
 
 mod heartbeat;
