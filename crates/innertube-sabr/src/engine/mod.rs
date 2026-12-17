@@ -661,6 +661,18 @@ impl SabrEngine {
         self.po_token = po_token.into();
     }
 
+    /// The playback cookie last received from the server, if any. Seeding a
+    /// fresh engine with a cookie from an earlier session in the same player
+    /// session avoids the server's first-round pacing hold on later tracks.
+    pub fn playback_cookie(&self) -> Option<Bytes> {
+        self.playback_cookie.clone()
+    }
+
+    /// Seeds the playback cookie sent in `StreamerContext` from the first request on.
+    pub fn set_playback_cookie(&mut self, cookie: Vec<u8>) {
+        self.playback_cookie = Some(cookie.into());
+    }
+
     /// Latest server-dictated request pacing/buffering hints, if any. Use these to
     /// pace the request loop (honor `backoff_time_ms`, keep each track buffered to
     /// its `target_*_readahead_ms`) instead of a fixed wall-clock cadence.

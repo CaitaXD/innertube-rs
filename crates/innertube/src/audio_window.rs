@@ -153,24 +153,29 @@ pub async fn fetch_audio_range(
     to_ms: Option<i64>,
     progress: Option<&mut AudioWindowProgress<'_>>,
 ) -> Result<AudioWindow, StreamError> {
-    fetch_audio_range_inner(source, from_ms, to_ms, progress, None).await
+    let cookie = std::sync::Arc::new(std::sync::Mutex::new(None));
+    fetch_audio_range_inner(source, from_ms, to_ms, progress, None, &cookie).await
 }
 
 /// Streaming variant (fork addition): invoke `on_chunk` with each round's
 /// audio bytes as they arrive instead of accumulating them. Returning
 /// `false` from the callback aborts with the partial window. The returned
-/// [`AudioWindow`] carries no bytes in streaming mode.
+/// [`AudioWindow`] carries no bytes in streaming mode. `cookie` carries the
+/// playback cookie across fetches in one player session: seeded into each
+/// new engine and updated from every response (a fresh engine without it
+/// gets a policy-only first round with a multi-second server hold).
 pub async fn stream_audio_range<F>(
     source: &AudioSource,
     from_ms: i64,
     to_ms: Option<i64>,
+    cookie: &std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
     on_chunk: F,
 ) -> Result<AudioWindow, StreamError>
 where
     F: FnMut(&[u8]) -> bool + Send,
 {
     let mut cb = on_chunk;
-    fetch_audio_range_inner(source, from_ms, to_ms, None, Some(&mut cb)).await
+    fetch_audio_range_inner(source, from_ms, to_ms, None, Some(&mut cb), cookie).await
 }
 
 async fn fetch_audio_range_inner(
@@ -179,6 +184,7 @@ async fn fetch_audio_range_inner(
     to_ms: Option<i64>,
     mut progress: Option<&mut AudioWindowProgress<'_>>,
     mut on_chunk: Option<&mut (dyn FnMut(&[u8]) -> bool + Send)>,
+    cookie: &std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
 ) -> Result<AudioWindow, StreamError> {
     let session = &source.session;
     let audio = &source.audio;
@@ -188,6 +194,9 @@ async fn fetch_audio_range_inner(
         vec![audio.clone()],
         &source.all_formats,
     );
+    if let Some(c) = cookie.lock().unwrap().clone() {
+        engine.set_playback_cookie(c);
+    }
 
     let mut url = source.url.clone();
     let mut bytes: Vec<u8> = Vec::new();
@@ -243,6 +252,9 @@ async fn fetch_audio_range_inner(
             None
         };
         let ingest = engine.ingest(resp);
+        if let Some(c) = engine.playback_cookie() {
+            *cookie.lock().unwrap() = Some(c.to_vec());
+        }
         if let Some(r) = ingest.redirect {
             url = r; // SABR_REDIRECT urls arrive with `n` already transformed (SABR-036).
         }
