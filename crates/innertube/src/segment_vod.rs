@@ -747,7 +747,14 @@ async fn fetch_loop(
         // A round that brought nothing new (none, or only segments already held) waits
         // before asking again.
         if fresh == 0 {
-            let ms = announced_hold_ms(engine.request_policy().backoff_time_ms).unwrap_or(NO_MEDIA_FLOOR_MS);
+            let mut ms = announced_hold_ms(engine.request_policy().backoff_time_ms).unwrap_or(NO_MEDIA_FLOOR_MS);
+            // Fork patch: while nothing is buffered at all, the announced
+            // pacing delay (observed ~4s after an init/policy-only first
+            // response) only adds startup latency with no playback to pace.
+            // Cap it until the first media lands; pacing resumes after.
+            if held == 0 {
+                ms = ms.min(50);
+            }
             hold_until = Some(Instant::now() + Duration::from_millis(ms));
         }
     }
