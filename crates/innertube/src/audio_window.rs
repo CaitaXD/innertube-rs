@@ -368,7 +368,9 @@ async fn fetch_audio_range_inner(
         }
     }
 
-    if bytes.is_empty() {
+    // Streaming mode delivers bytes via the callback and never accumulates
+    // them, so an empty buffer here is expected, not an error (fork fix).
+    if on_chunk.is_none() && bytes.is_empty() {
         return Err(StreamError::NoAudioFormats);
     }
     // Live fMP4 fragments carry absolute decode times (a huge baseMediaDecodeTime).
